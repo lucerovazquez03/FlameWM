@@ -350,10 +350,10 @@ fn explicit_exec_store(exec: &str) -> flamewm_session_core::BrowserPasswordStore
     }
 }
 
-/// Guard every unqualified browser action before giving it the KDE identity.
-/// Preserve field codes, profile selection and Exec flags. Explicit user
-/// backend or desktop choices remain untouched.
-fn brave_desktop_entry(original: &str, version: &str) -> String {
+/// Guard browser actions when a wallet generation is known or explicitly
+/// requested. Preserve field codes, profile selection and Exec flags.
+/// An absent version leaves unqualified actions untouched.
+fn browser_desktop_entry(original: &str, version: Option<&str>) -> String {
     let mut result = format!("{BRAVE_OVERLAY_MARKER}\n");
     for line in original.lines() {
         if let Some(exec) = line.strip_prefix("Exec=") {
@@ -367,7 +367,7 @@ fn brave_desktop_entry(original: &str, version: &str) -> String {
                 Store::Ambiguous => (Some("unknown"), true),
                 Store::Other => (None, true),
                 Store::Unspecified if explicit_desktop => (None, true),
-                Store::Unspecified => (Some(version), false),
+                Store::Unspecified => (version, false),
             };
             if let Some(selected) = selected {
                 result.push_str("Exec=flamewm-browser-guard ");
@@ -521,12 +521,15 @@ pub fn configure(
                 .map(|dir| dir.join("applications").join(id))
                 .find_map(|path| flamewm_api::safe_config::read_text(&path).ok())
             && contents.contains("[Desktop Entry]")
-            && let Err(error) = atomic_owned_file(
-                &destination,
-                &brave_desktop_entry(&contents, if brave { wallet } else { "unknown" }),
-            )
         {
-            eprintln!("flamewm-session: Brave overlay {id} unavailable: {error}");
+            let generated = browser_desktop_entry(&contents, brave.then_some(wallet));
+            // Unqualified non-Brave entries need no overlay. Keep their normal
+            // desktop entry and backend selection intact.
+            if generated.contains("Exec=flamewm-browser-guard ")
+                && let Err(error) = atomic_owned_file(&destination, &generated)
+            {
+                eprintln!("flamewm-session: browser overlay {id} unavailable: {error}");
+            }
         }
     }
     for plan in processes {
@@ -629,6 +632,25 @@ pub fn finalize_pam_kwallet_login(environment: &BTreeMap<String, String>) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn brave_desktop_entry(original: &str, version: &str) -> String {
+        browser_desktop_entry(original, Some(version))
+    }
+
+    #[test]
+    fn non_brave_entries_only_guard_explicit_wallet_choices() {
+        let desktop = "[Desktop Entry]\nExec=chromium %U\n[Desktop Action private]\nExec=chromium --incognito\n";
+        let generated = browser_desktop_entry(desktop, None);
+        assert!(!generated.contains("flamewm-browser-guard"));
+        assert!(generated.contains("Exec=chromium %U"));
+        assert!(generated.contains("Exec=chromium --incognito"));
+
+        let desktop = "Exec=chromium --password-store=kwallet6 %U\nExec=chromium --password-store=basic %U\nExec=chromium %U\n";
+        let generated = browser_desktop_entry(desktop, None);
+        assert!(generated.contains("Exec=flamewm-browser-guard 6 --preserve-desktop -- chromium --password-store=kwallet6 %U"));
+        assert!(generated.contains("Exec=chromium --password-store=basic %U"));
+        assert!(generated.contains("Exec=chromium %U"));
+    }
 
     #[test]
     fn atomic_owned_file_skips_identical_bytes_and_rewrites_changed_ones() {

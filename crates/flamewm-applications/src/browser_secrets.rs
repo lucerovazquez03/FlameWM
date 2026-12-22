@@ -189,13 +189,19 @@ pub(super) fn browser_launch_command(
         app_id.is_some_and(|id| flamewm_session_core::CHROMIUM_DESKTOP_IDS.contains(&id.as_str()));
     let other_chromium = chromium_entry
         && app_id.is_some_and(|id| !flamewm_session_core::is_brave_desktop_id(id.as_str()));
+    use flamewm_session_core::BrowserPasswordStore as Store;
+    let explicit = explicit_password_store(args);
+    // Another browser's existing backend is unknown. Preserve its normal
+    // launch behavior unless it explicitly requests a KWallet backend.
+    if other_chromium && explicit == Store::Unspecified {
+        return Ok(Command::new(program));
+    }
     let explicit_desktop = args.iter().any(|arg| {
         arg.starts_with("XDG_CURRENT_DESKTOP=")
             || arg.starts_with("XDG_SESSION_DESKTOP=")
             || arg.starts_with("KDE_SESSION_VERSION=")
     });
-    use flamewm_session_core::BrowserPasswordStore as Store;
-    if explicit_desktop && explicit_password_store(args) == Store::Unspecified {
+    if explicit_desktop && explicit == Store::Unspecified {
         return Ok(Command::new(program));
     }
     let detected_program = if chromium_entry {
@@ -206,14 +212,14 @@ pub(super) fn browser_launch_command(
     if !is_brave_program(detected_program) && !is_helium_program(detected_program) {
         return Ok(Command::new(program));
     }
-    let explicit = explicit_password_store(args);
     let version = if other_chromium {
         // A Brave-specific setting cannot identify another browser's profile key.
         match explicit {
             Store::KWallet5 => Some("5"),
             Store::KWallet6 => Some("6"),
             Store::Other => None,
-            Store::Unspecified | Store::Ambiguous => Some("unknown"),
+            Store::Unspecified => None,
+            Store::Ambiguous => Some("unknown"),
         }
     } else {
         browser_secret_version(detected_program, args)?
@@ -245,12 +251,20 @@ mod tests {
         let id = DesktopAppId::new("chromium.desktop");
         let argv = vec!["chromium".to_owned()];
         let command = browser_launch_command("chromium", &argv, Some(&id)).unwrap();
-        assert_eq!(command.get_program(), "flamewm-browser-guard");
-        assert_eq!(command.get_args().next(), Some(std::ffi::OsStr::new("unknown")));
+        assert_eq!(command.get_program(), "chromium");
+        assert!(command.get_args().next().is_none());
 
         let argv = vec!["chromium".to_owned(), "--password-store=kwallet5".to_owned()];
         let command = browser_launch_command("chromium", &argv, Some(&id)).unwrap();
         assert_eq!(command.get_args().next(), Some(std::ffi::OsStr::new("5")));
+
+        let argv = vec!["chromium".to_owned(), "--password-store=basic".to_owned()];
+        let command = browser_launch_command("chromium", &argv, Some(&id)).unwrap();
+        assert_eq!(command.get_program(), "chromium");
+
+        let argv = vec!["chromium".to_owned(), "--password-store=kwallet".to_owned()];
+        let command = browser_launch_command("chromium", &argv, Some(&id)).unwrap();
+        assert_eq!(command.get_args().next(), Some(std::ffi::OsStr::new("unknown")));
     }
 
     #[test]
