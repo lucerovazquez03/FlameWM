@@ -187,6 +187,8 @@ pub(super) fn browser_launch_command(
     // browser. Its desktop ID still identifies the launch as Chromium.
     let chromium_entry =
         app_id.is_some_and(|id| flamewm_session_core::CHROMIUM_DESKTOP_IDS.contains(&id.as_str()));
+    let other_chromium = chromium_entry
+        && app_id.is_some_and(|id| !flamewm_session_core::is_brave_desktop_id(id.as_str()));
     let explicit_desktop = args.iter().any(|arg| {
         arg.starts_with("XDG_CURRENT_DESKTOP=")
             || arg.starts_with("XDG_SESSION_DESKTOP=")
@@ -205,7 +207,17 @@ pub(super) fn browser_launch_command(
         return Ok(Command::new(program));
     }
     let explicit = explicit_password_store(args);
-    let version = browser_secret_version(detected_program, args)?;
+    let version = if other_chromium {
+        // A Brave-specific setting cannot identify another browser's profile key.
+        match explicit {
+            Store::KWallet5 => Some("5"),
+            Store::KWallet6 => Some("6"),
+            Store::Other => None,
+            Store::Unspecified | Store::Ambiguous => Some("unknown"),
+        }
+    } else {
+        browser_secret_version(detected_program, args)?
+    };
     let explicitly_opted_out = std::env::var("FLAMEWM_BRAVE_PASSWORD_STORE")
         .is_ok_and(|value| matches!(value.as_str(), "basic" | "none" | "gnome-libsecret"));
     if version.is_none()
@@ -227,6 +239,19 @@ pub(super) fn browser_launch_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_brave_desktop_does_not_inherit_brave_wallet_selection() {
+        let id = DesktopAppId::new("chromium.desktop");
+        let argv = vec!["chromium".to_owned()];
+        let command = browser_launch_command("chromium", &argv, Some(&id)).unwrap();
+        assert_eq!(command.get_program(), "flamewm-browser-guard");
+        assert_eq!(command.get_args().next(), Some(std::ffi::OsStr::new("unknown")));
+
+        let argv = vec!["chromium".to_owned(), "--password-store=kwallet5".to_owned()];
+        let command = browser_launch_command("chromium", &argv, Some(&id)).unwrap();
+        assert_eq!(command.get_args().next(), Some(std::ffi::OsStr::new("5")));
+    }
 
     #[test]
     fn guard_rejects_unavailable_wallet_and_invalid_generations() {
