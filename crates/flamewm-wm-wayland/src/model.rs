@@ -1112,7 +1112,8 @@ impl WindowModel {
                 band
             },
         );
-        window.cover_restore_rect = fit(window.cover_restore_rect, band);
+        // A cover has no titlebar even when normal windows are decorated.
+        window.cover_restore_rect = fit(window.cover_restore_rect, 0);
         window.snap_frame = flamewm_api::Rect::new(
             window.snap_frame.x.saturating_add(dx),
             window.snap_frame.y.saturating_add(dy),

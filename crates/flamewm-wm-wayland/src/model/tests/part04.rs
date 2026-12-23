@@ -167,6 +167,32 @@ fn shrinking_an_output_keeps_windows_and_fullscreen_restores_on_it() {
     assert_eq!(model.get(2).unwrap().rect, Rect::new(1200, 200, 300, 200));
 }
 
+#[test]
+fn shrinking_with_titlebars_fits_normal_frames_and_restores_borderless_covers() {
+    let mut model = model_with(&[1, 2]);
+    model.configure(true, 0);
+    let old = Rect::new(0, 0, 1000, 800);
+    let new = Rect::new(0, 0, 500, 400);
+    model.set_rect(1, Rect::new(800, 600, 300, 200));
+    model.set_rect(2, Rect::new(40, 80, 300, 200));
+    assert!(model.set_fullscreen_on(2, None, old, true, FullscreenIntent::Borderless));
+    assert!(model.set_fullscreen_on(2, None, old, true, FullscreenIntent::Requested));
+
+    model.reflow_with_output(1, old, new);
+    model.reflow_with_output(2, old, new);
+    let normal = model.get(1).unwrap();
+    assert!(normal.decorated());
+    assert_eq!(normal.rect, Rect::new(200, 200, 300, 200));
+    assert_eq!(normal.frame().y, 200 - TITLEBAR_HEIGHT);
+    assert_eq!(model.get(2).unwrap().cover_restore_rect, new);
+
+    assert!(model.set_fullscreen(2, new, false));
+    let cover = model.get(2).unwrap();
+    assert!(cover.borderless_cover());
+    assert_eq!(cover.rect, new);
+    assert_eq!(cover.frame(), new);
+}
+
 /// An unplugged output must not keep its cached work area forever.
 #[test]
 fn retain_work_areas_drops_unplugged_outputs_and_keeps_primary() {
